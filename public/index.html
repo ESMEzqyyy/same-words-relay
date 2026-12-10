@@ -38,7 +38,7 @@
     }
     .option-card {
       background: #fff;
-      border-radius: 999px;
+      border-radius: 20px;
       padding: 20px 12px;
       text-align: center;
       width: 140px;
@@ -82,11 +82,8 @@
       border-radius: 16px;
       margin: 8px 0;
       display: flex;
-      justify-content: space-between;
-    }
-    .ready-tag {
-      color: #9b4b5b;
-      font-weight: bold;
+      align-items: center;
+      gap: 10px;
     }
     .result-box {
       margin-top: 20px;
@@ -99,57 +96,63 @@
 </head>
 <body>
 <div class="container" id="app">
-  <h1>同词相逢 · 房间已开好</h1>
-  <div class="tip">两人都点「准备」后就可以开局啦</div>
+  <h1>同词相逢</h1>
+  <div class="tip" id="mainTip"></div>
 
   <div id="page-choose">
     <div class="select-name-wrap">
-      <div class="option-card" data-name="西瓜女王">
+      <div class="option-card" data-role="queen">
         <div class="avatar">🍉</div>
-        <div>西瓜女王</div>
+        <div>西瓜女王（整瓜）</div>
       </div>
-      <div class="option-card" data-name="西瓜籽">
+      <div class="option-card" data-role="seed">
         <div class="avatar">🍉</div>
-        <div>西瓜籽</div>
+        <div>西瓜籽（切片）</div>
       </div>
     </div>
-    <input class="input" id="codeInput" placeholder="输入房间码加入（留空就是创建房间）">
+    <input class="input" id="codeInput" placeholder="输入房间码加入（留空创建房间）">
     <button class="btn" id="joinBtn">创建 / 加入房间</button>
   </div>
 
   <div id="page-room" style="display:none;">
     <div id="roomInfo"></div>
     <div id="playerList"></div>
-    <button class="btn" id="readyBtn">准备</button>
+    <button class="btn" id="readyBtn" style="display:none;">准备</button>
     <div id="gameArea" style="display:none;">
       <input class="input" id="wordInput" placeholder="输入你的词语">
       <button class="btn" id="submitBtn">提交</button>
       <div class="result-box" id="resultBox"></div>
+      <button class="btn" id="nextBtn" style="display:none;">下一轮</button>
     </div>
   </div>
 </div>
 
 <script>
   const ws = new WebSocket(location.origin.replace('http','ws'));
-  let selectedName = null;
+  let selectedRole = null;
   let myId = null;
   let roomCode = null;
+
+  const roleMap = {
+    queen: { name: "西瓜女王", icon: "🍉" },
+    seed: { name: "西瓜籽", icon: "🍉" }
+  };
 
   document.querySelectorAll('.option-card').forEach(card=>{
     card.onclick = ()=>{
       document.querySelectorAll('.option-card').forEach(c=>c.classList.remove('selected'));
       card.classList.add('selected');
-      selectedName = card.dataset.name;
+      selectedRole = card.dataset.role;
     }
   })
 
   document.getElementById('joinBtn').onclick = ()=>{
-    if(!selectedName) return alert('请先选择身份：西瓜女王 / 西瓜籽');
+    if(!selectedRole) return alert('请先选择身份');
     const code = document.getElementById('codeInput').value.trim();
     if(code){
-      ws.send(JSON.stringify({type:'join', code, name: selectedName}));
+      ws.send(JSON.stringify({type:'join', code, role: selectedRole}));
     }else{
-      ws.send(JSON.stringify({type:'create', name: selectedName}));
+      ws.send(JSON.stringify({type:'create', role: selectedRole}));
     }
   }
 
@@ -160,6 +163,11 @@
     const w = document.getElementById('wordInput').value.trim();
     if(!w) return;
     ws.send(JSON.stringify({type:'word', word: w}));
+    document.getElementById('submitBtn').disabled = true;
+  }
+  document.getElementById('nextBtn').onclick = ()=>{
+    ws.send(JSON.stringify({type:'nextRound'}));
+    document.getElementById('submitBtn').disabled = false;
   }
 
   ws.onmessage = (e)=>{
@@ -167,10 +175,12 @@
     if(msg.type === 'created'){
       roomCode = msg.code;
       myId = msg.me;
+      selectedRole = msg.role;
       showRoomPage();
     }else if(msg.type === 'joined'){
       roomCode = msg.code;
       myId = msg.me;
+      selectedRole = msg.role;
       showRoomPage();
     }else if(msg.type === 'error'){
       alert(msg.text);
@@ -188,26 +198,45 @@
     document.getElementById('roomInfo').innerText = `房间码：${roomCode}`;
     const listWrap = document.getElementById('playerList');
     listWrap.innerHTML = '';
+
     room.players.forEach(p=>{
       const div = document.createElement('div');
       div.className = 'player-item';
-      div.innerText = p.name;
+      const r = roleMap[p.role];
+      div.innerText = `${r.icon} ${r.name}`;
       if(room.ready.has(p.id)) div.innerText += ' ✅已准备';
       listWrap.appendChild(div);
     })
+
+    const readyBtn = document.getElementById('readyBtn');
     const gameArea = document.getElementById('gameArea');
-    if(room.gameState === 'playing'){
-      gameArea.style.display = 'block';
-    }else{
-      gameArea.style.display = 'none';
-    }
     const resultBox = document.getElementById('resultBox');
-    if(room.result === 'match'){
-      resultBox.innerText = '🎉 同词相逢！成功！';
-    }else if(room.result === 'nomatch'){
-      resultBox.innerText = '没有对上，继续下一轮！';
-    }else{
-      resultBox.innerText = '';
+    const nextBtn = document.getElementById('nextBtn');
+    const tipText = document.getElementById('mainTip');
+
+    if (room.gameState === 'waitingPlayer') {
+      tipText.innerText = '等待另一位玩家进入房间...';
+      readyBtn.style.display = 'none';
+      gameArea.style.display = 'none';
+    } else if (room.gameState === 'readyPhase') {
+      tipText.innerText = '两人到齐，可以准备开始游戏';
+      readyBtn.style.display = 'block';
+      gameArea.style.display = 'none';
+    } else if (room.gameState === 'playing') {
+      tipText.innerText = '游戏中，请输入词语';
+      readyBtn.style.display = 'none';
+      gameArea.style.display = 'block';
+
+      if (room.result === 'match') {
+        resultBox.innerText = '🎉 同词相逢！成功！';
+        nextBtn.style.display = 'none';
+      } else if (room.result === 'nomatch') {
+        resultBox.innerText = '没有对上，继续下一轮';
+        nextBtn.style.display = 'block';
+      } else {
+        resultBox.innerText = '';
+        nextBtn.style.display = 'none';
+      }
     }
   }
 </script>
