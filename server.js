@@ -24,15 +24,17 @@ wss.on('connection', (ws) => {
       rooms.set(code, {
         players: [],
         ready: new Set(),
-        gameState: 'waiting'
+        gameState: 'waitingPlayer',
+        submits: null,
+        result: null
       });
       currentRoom = code;
       playerId = 'p1';
       rooms.get(code).players.push({
         id: 'p1',
-        name: msg.name
+        role: msg.role
       });
-      ws.send(JSON.stringify({ type: 'created', code, me: 'p1', name: msg.name }));
+      ws.send(JSON.stringify({ type: 'created', code, me: 'p1', role: msg.role }));
       broadcast(code);
     } else if (msg.type === 'join') {
       const room = rooms.get(msg.code);
@@ -41,10 +43,10 @@ wss.on('connection', (ws) => {
         return;
       }
       if (room.players.length >= 2) {
-        ws.send(JSON.stringify({ type: 'error', text: '房间已满，只能两人玩' }));
+        ws.send(JSON.stringify({ type: 'error', text: '房间已满' }));
         return;
       }
-      if (room.players.some(p => p.name === msg.name)) {
+      if (room.players.some(p => p.role === msg.role)) {
         ws.send(JSON.stringify({ type: 'error', text: '这个身份已经被选了' }));
         return;
       }
@@ -52,22 +54,27 @@ wss.on('connection', (ws) => {
       playerId = 'p2';
       room.players.push({
         id: 'p2',
-        name: msg.name
+        role: msg.role
       });
-      ws.send(JSON.stringify({ type: 'joined', code: msg.code, me: 'p2', name: msg.name }));
+      // 两个人到齐
+      room.gameState = 'readyPhase';
+      ws.send(JSON.stringify({ type: 'joined', code: msg.code, me: 'p2', role: msg.role }));
       broadcast(msg.code);
     } else if (msg.type === 'ready') {
       const room = rooms.get(currentRoom);
       if (!room) return;
+      if (room.gameState !== 'readyPhase') return;
       room.ready.add(playerId);
       if (room.ready.size === 2) {
         room.gameState = 'playing';
+        room.submits = {};
+        room.result = null;
       }
       broadcast(currentRoom);
     } else if (msg.type === 'word') {
       const room = rooms.get(currentRoom);
       if (!room) return;
-      if (!room.submits) room.submits = {};
+      if (room.gameState !== 'playing') return;
       room.submits[playerId] = msg.word.trim().toLowerCase();
       if (Object.keys(room.submits).length === 2) {
         const [w1, w2] = Object.values(room.submits);
@@ -78,7 +85,7 @@ wss.on('connection', (ws) => {
         }
         broadcast(currentRoom);
       }
-    } else if (msg.type === 'restart') {
+    } else if (msg.type === 'nextRound') {
       const room = rooms.get(currentRoom);
       if (!room) return;
       room.submits = {};
@@ -96,6 +103,11 @@ wss.on('connection', (ws) => {
     if (room.players.length === 0) {
       rooms.delete(currentRoom);
     } else {
+      // 有人离开，退回等待玩家状态，清空准备
+      room.gameState = 'waitingPlayer';
+      room.ready.clear();
+      room.submits = null;
+      room.result = null;
       broadcast(currentRoom);
     }
   });
