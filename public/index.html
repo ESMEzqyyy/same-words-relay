@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>同词相逢</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      font-family: sans-serif;
+    }
+    body {
+      background-color: #f9f3e9;
+      color: #443333;
+      padding: 32px 16px;
+    }
+    .container {
+      max-width: 420px;
+      margin: 0 auto;
+    }
+    h1 {
+      color: #9b4b5b;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .tip {
+      text-align: center;
+      color: #998888;
+      margin-bottom: 32px;
+    }
+    .select-name-wrap {
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+    .option-card {
+      background: #fff;
+      border-radius: 999px;
+      padding: 20px 12px;
+      text-align: center;
+      width: 140px;
+      cursor: pointer;
+      border: 2px solid transparent;
+    }
+    .option-card.selected {
+      border-color: #d9a8b3;
+      background: #fce8ec;
+    }
+    .avatar {
+      font-size: 48px;
+      margin-bottom: 8px;
+    }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 999px;
+      background: #9b4b5b;
+      color: white;
+      font-size: 17px;
+      margin: 8px 0;
+      cursor: pointer;
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .input {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid #ddc8cc;
+      margin: 8px 0;
+      font-size: 16px;
+    }
+    .player-item {
+      background: #fce8ec;
+      padding: 12px 16px;
+      border-radius: 16px;
+      margin: 8px 0;
+      display: flex;
+      justify-content: space-between;
+    }
+    .ready-tag {
+      color: #9b4b5b;
+      font-weight: bold;
+    }
+    .result-box {
+      margin-top: 20px;
+      padding: 20px;
+      background: #fff;
+      border-radius: 16px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+<div class="container" id="app">
+  <h1>同词相逢 · 房间已开好</h1>
+  <div class="tip">两人都点「准备」后就可以开局啦</div>
+
+  <div id="page-choose">
+    <div class="select-name-wrap">
+      <div class="option-card" data-name="西瓜女王">
+        <div class="avatar">🍉</div>
+        <div>西瓜女王</div>
+      </div>
+      <div class="option-card" data-name="西瓜籽">
+        <div class="avatar">🍉</div>
+        <div>西瓜籽</div>
+      </div>
+    </div>
+    <input class="input" id="codeInput" placeholder="输入房间码加入（留空就是创建房间）">
+    <button class="btn" id="joinBtn">创建 / 加入房间</button>
+  </div>
+
+  <div id="page-room" style="display:none;">
+    <div id="roomInfo"></div>
+    <div id="playerList"></div>
+    <button class="btn" id="readyBtn">准备</button>
+    <div id="gameArea" style="display:none;">
+      <input class="input" id="wordInput" placeholder="输入你的词语">
+      <button class="btn" id="submitBtn">提交</button>
+      <div class="result-box" id="resultBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const ws = new WebSocket(location.origin.replace('http','ws'));
+  let selectedName = null;
+  let myId = null;
+  let roomCode = null;
+
+  document.querySelectorAll('.option-card').forEach(card=>{
+    card.onclick = ()=>{
+      document.querySelectorAll('.option-card').forEach(c=>c.classList.remove('selected'));
+      card.classList.add('selected');
+      selectedName = card.dataset.name;
+    }
+  })
+
+  document.getElementById('joinBtn').onclick = ()=>{
+    if(!selectedName) return alert('请先选择身份：西瓜女王 / 西瓜籽');
+    const code = document.getElementById('codeInput').value.trim();
+    if(code){
+      ws.send(JSON.stringify({type:'join', code, name: selectedName}));
+    }else{
+      ws.send(JSON.stringify({type:'create', name: selectedName}));
+    }
+  }
+
+  document.getElementById('readyBtn').onclick = ()=>{
+    ws.send(JSON.stringify({type:'ready'}));
+  }
+  document.getElementById('submitBtn').onclick = ()=>{
+    const w = document.getElementById('wordInput').value.trim();
+    if(!w) return;
+    ws.send(JSON.stringify({type:'word', word: w}));
+  }
+
+  ws.onmessage = (e)=>{
+    const msg = JSON.parse(e.data);
+    if(msg.type === 'created'){
+      roomCode = msg.code;
+      myId = msg.me;
+      showRoomPage();
+    }else if(msg.type === 'joined'){
+      roomCode = msg.code;
+      myId = msg.me;
+      showRoomPage();
+    }else if(msg.type === 'error'){
+      alert(msg.text);
+    }else if(msg.type === 'roomUpdate'){
+      renderRoom(msg.data);
+    }
+  }
+
+  function showRoomPage(){
+    document.getElementById('page-choose').style.display = 'none';
+    document.getElementById('page-room').style.display = 'block';
+  }
+
+  function renderRoom(room){
+    document.getElementById('roomInfo').innerText = `房间码：${roomCode}`;
+    const listWrap = document.getElementById('playerList');
+    listWrap.innerHTML = '';
+    room.players.forEach(p=>{
+      const div = document.createElement('div');
+      div.className = 'player-item';
+      div.innerText = p.name;
+      if(room.ready.has(p.id)) div.innerText += ' ✅已准备';
+      listWrap.appendChild(div);
+    })
+    const gameArea = document.getElementById('gameArea');
+    if(room.gameState === 'playing'){
+      gameArea.style.display = 'block';
+    }else{
+      gameArea.style.display = 'none';
+    }
+    const resultBox = document.getElementById('resultBox');
+    if(room.result === 'match'){
+      resultBox.innerText = '🎉 同词相逢！成功！';
+    }else if(room.result === 'nomatch'){
+      resultBox.innerText = '没有对上，继续下一轮！';
+    }else{
+      resultBox.innerText = '';
+    }
+  }
+</script>
+</body>
+</html>
